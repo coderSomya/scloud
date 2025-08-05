@@ -1,0 +1,567 @@
+# Backup and Disaster Recovery Infrastructure
+# =========================================
+
+# Backup Controller
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backup-controller
+  namespace: backup
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backup-controller
+  template:
+    metadata:
+      labels:
+        app: backup-controller
+    spec:
+      containers:
+      - name: controller
+        image: backup-controller:latest
+        ports:
+        - containerPort: 8080
+        env:
+        - name: BACKUP_SCHEDULE
+          value: "0 2 * * *"
+        - name: RETENTION_DAYS
+          value: "90"
+        - name: ENCRYPTION_ENABLED
+          value: "true"
+        - name: VERIFICATION_ENABLED
+          value: "true"
+        - name: STORAGE_ENDPOINT
+          value: "ceph-rgw.storage.svc.cluster.local:7480"
+        volumeMounts:
+        - name: backup-config
+          mountPath: /etc/backup
+        - name: backup-storage
+          mountPath: /backup
+        resources:
+          requests:
+            memory: 256Mi
+            cpu: 200m
+          limits:
+            memory: 512Mi
+            cpu: 500m
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: backup-config
+        configMap:
+          name: backup-config
+      - name: backup-storage
+        persistentVolumeClaim:
+          claimName: backup-controller-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backup-controller
+  namespace: backup
+spec:
+  selector:
+    app: backup-controller
+  ports:
+  - port: 8080
+    targetPort: 8080
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backup-controller-pvc
+  namespace: backup
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 20Gi
+
+# Kubernetes Backup Job
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: k8s-backup
+  namespace: backup
+spec:
+  schedule: "0 2 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: k8s-backup
+            image: k8s-backup:latest
+            env:
+            - name: BACKUP_PATH
+              value: "/backup/k8s"
+            - name: RETENTION_DAYS
+              value: "30"
+            - name: COMPRESSION_ENABLED
+              value: "true"
+            - name: ENCRYPTION_ENABLED
+              value: "true"
+            volumeMounts:
+            - name: backup-storage
+              mountPath: /backup
+            - name: kubeconfig
+              mountPath: /root/.kube
+              readOnly: true
+            resources:
+              requests:
+                memory: 512Mi
+                cpu: 500m
+              limits:
+                memory: 1Gi
+                cpu: 1000m
+          volumes:
+          - name: backup-storage
+            persistentVolumeClaim:
+              claimName: k8s-backup-pvc
+          - name: kubeconfig
+            secret:
+              secretName: kubeconfig-secret
+          restartPolicy: OnFailure
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: k8s-backup-pvc
+  namespace: backup
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 50Gi
+
+# Ceph Backup Job
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ceph-backup
+  namespace: backup
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: ceph-backup
+            image: ceph-backup:latest
+            env:
+            - name: CEPH_ENDPOINT
+              value: "ceph-mgr.storage.svc.cluster.local:9283"
+            - name: BACKUP_PATH
+              value: "/backup/ceph"
+            - name: RETENTION_DAYS
+              value: "90"
+            - name: COMPRESSION_ENABLED
+              value: "true"
+            - name: ENCRYPTION_ENABLED
+              value: "true"
+            volumeMounts:
+            - name: backup-storage
+              mountPath: /backup
+            - name: ceph-config
+              mountPath: /etc/ceph
+              readOnly: true
+            resources:
+              requests:
+                memory: 1Gi
+                cpu: 1000m
+              limits:
+                memory: 2Gi
+                cpu: 2000m
+          volumes:
+          - name: backup-storage
+            persistentVolumeClaim:
+              claimName: ceph-backup-pvc
+          - name: ceph-config
+            secret:
+              secretName: ceph-config-secret
+          restartPolicy: OnFailure
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ceph-backup-pvc
+  namespace: backup
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 100Gi
+
+# Longhorn Backup Job
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: longhorn-backup
+  namespace: backup
+spec:
+  schedule: "0 4 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: longhorn-backup
+            image: longhorn-backup:latest
+            env:
+            - name: LONGHORN_ENDPOINT
+              value: "longhorn-manager.longhorn-system.svc.cluster.local:9500"
+            - name: BACKUP_PATH
+              value: "/backup/longhorn"
+            - name: RETENTION_DAYS
+              value: "60"
+            - name: COMPRESSION_ENABLED
+              value: "true"
+            - name: ENCRYPTION_ENABLED
+              value: "true"
+            volumeMounts:
+            - name: backup-storage
+              mountPath: /backup
+            resources:
+              requests:
+                memory: 512Mi
+                cpu: 500m
+              limits:
+                memory: 1Gi
+                cpu: 1000m
+          volumes:
+          - name: backup-storage
+            persistentVolumeClaim:
+              claimName: longhorn-backup-pvc
+          restartPolicy: OnFailure
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: longhorn-backup-pvc
+  namespace: backup
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 50Gi
+
+# Disaster Recovery Controller
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dr-controller
+  namespace: backup
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dr-controller
+  template:
+    metadata:
+      labels:
+        app: dr-controller
+    spec:
+      containers:
+      - name: controller
+        image: dr-controller:latest
+        ports:
+        - containerPort: 8080
+        env:
+        - name: RECOVERY_MODE
+          value: "automatic"
+        - name: VERIFICATION_ENABLED
+          value: "true"
+        - name: TEST_RECOVERY_ENABLED
+          value: "true"
+        volumeMounts:
+        - name: dr-config
+          mountPath: /etc/dr
+        - name: backup-storage
+          mountPath: /backup
+        resources:
+          requests:
+            memory: 256Mi
+            cpu: 200m
+          limits:
+            memory: 512Mi
+            cpu: 500m
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: dr-config
+        configMap:
+          name: dr-config
+      - name: backup-storage
+        persistentVolumeClaim:
+          claimName: dr-controller-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dr-controller
+  namespace: backup
+spec:
+  selector:
+    app: dr-controller
+  ports:
+  - port: 8080
+    targetPort: 8080
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dr-controller-pvc
+  namespace: backup
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 10Gi
+
+# Backup Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup-config
+  namespace: backup
+data:
+  config.yaml: |
+    backup:
+      schedule: "0 2 * * *"
+      retention_days: 90
+      compression_enabled: true
+      encryption_enabled: true
+      verification_enabled: true
+      
+      targets:
+        - name: "kubernetes"
+          type: "k8s"
+          schedule: "0 2 * * *"
+          retention: 30
+          
+        - name: "ceph"
+          type: "ceph"
+          schedule: "0 3 * * *"
+          retention: 90
+          
+        - name: "longhorn"
+          type: "longhorn"
+          schedule: "0 4 * * *"
+          retention: 60
+          
+        - name: "edge-data"
+          type: "edge"
+          schedule: "0 5 * * *"
+          retention: 30
+    
+    recovery:
+      mode: "automatic"
+      verification_enabled: true
+      test_recovery_enabled: true
+      rto_target: "4h"
+      rpo_target: "1h"
+      
+      procedures:
+        - name: "kubernetes-recovery"
+          steps:
+            - "restore-etcd"
+            - "restore-resources"
+            - "verify-pods"
+            
+        - name: "storage-recovery"
+          steps:
+            - "restore-ceph"
+            - "restore-longhorn"
+            - "verify-storage"
+            
+        - name: "edge-recovery"
+          steps:
+            - "restore-edge-data"
+            - "sync-edge-nodes"
+            - "verify-edge-services"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dr-config
+  namespace: backup
+data:
+  config.yaml: |
+    disaster_recovery:
+      rto_target: "4h"
+      rpo_target: "1h"
+      
+      procedures:
+        - name: "full-recovery"
+          description: "Complete infrastructure recovery"
+          steps:
+            - "validate-backups"
+            - "restore-kubernetes"
+            - "restore-storage"
+            - "restore-edge"
+            - "verify-services"
+            - "update-dns"
+            - "notify-stakeholders"
+            
+        - name: "partial-recovery"
+          description: "Partial service recovery"
+          steps:
+            - "identify-failed-services"
+            - "restore-specific-services"
+            - "verify-service-health"
+            - "update-load-balancers"
+            
+        - name: "data-recovery"
+          description: "Data-only recovery"
+          steps:
+            - "restore-ceph-data"
+            - "restore-longhorn-volumes"
+            - "verify-data-integrity"
+            - "update-applications"
+      
+      testing:
+        schedule: "0 1 * * 0"
+        procedures:
+          - "test-kubernetes-recovery"
+          - "test-storage-recovery"
+          - "test-edge-recovery"
+          - "test-full-recovery"
+      
+      monitoring:
+        metrics:
+          - "backup_success_rate"
+          - "backup_duration"
+          - "recovery_time"
+          - "data_loss"
+        alerts:
+          - name: "backup_failure"
+            condition: "backup_success_rate < 95"
+            duration: "1h"
+          - name: "recovery_timeout"
+            condition: "recovery_time > 4h"
+            duration: "30m"
+
+# Backup Verification Job
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-verification
+  namespace: backup
+spec:
+  schedule: "0 6 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: verification
+            image: backup-verification:latest
+            env:
+            - name: VERIFICATION_PATH
+              value: "/backup"
+            - name: VERIFICATION_MODE
+              value: "full"
+            volumeMounts:
+            - name: backup-storage
+              mountPath: /backup
+            resources:
+              requests:
+                memory: 256Mi
+                cpu: 200m
+              limits:
+                memory: 512Mi
+                cpu: 500m
+          volumes:
+          - name: backup-storage
+            persistentVolumeClaim:
+              claimName: backup-verification-pvc
+          restartPolicy: OnFailure
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backup-verification-pvc
+  namespace: backup
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 10Gi
+
+# Backup Network Policies
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backup-network-policy
+  namespace: backup
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: backup
+    ports:
+    - protocol: TCP
+      port: 8080
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: storage
+    ports:
+    - protocol: TCP
+      port: 6800
+    - protocol: TCP
+      port: 9283
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: longhorn-system
+    ports:
+    - protocol: TCP
+      port: 9500
+  - to:
+    - namespaceSelector: {}
+    ports:
+    - protocol: TCP
+      port: 53
+    - protocol: UDP
+      port: 53 

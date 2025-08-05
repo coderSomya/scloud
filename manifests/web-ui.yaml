@@ -1,0 +1,599 @@
+# Sovereign Cloud Infrastructure - Web UI Dashboard
+# ===============================================
+
+# Main Dashboard Application
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sovereign-dashboard
+  namespace: monitoring
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: sovereign-dashboard
+  template:
+    metadata:
+      labels:
+        app: sovereign-dashboard
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3000"
+    spec:
+      containers:
+      - name: dashboard
+        image: sovereign-dashboard:latest
+        ports:
+        - containerPort: 3000
+        env:
+        - name: NODE_ENV
+          value: "production"
+        - name: KUBERNETES_API_URL
+          value: "https://kubernetes.default.svc.cluster.local:6443"
+        - name: PROMETHEUS_URL
+          value: "http://prometheus.monitoring.svc.cluster.local:9090"
+        - name: GRAFANA_URL
+          value: "http://grafana.monitoring.svc.cluster.local:3000"
+        - name: CEPH_DASHBOARD_URL
+          value: "http://ceph-mgr.storage.svc.cluster.local:9283"
+        - name: LONGHORN_URL
+          value: "http://longhorn-frontend.longhorn-system.svc.cluster.local:80"
+        volumeMounts:
+        - name: dashboard-config
+          mountPath: /app/config
+        - name: dashboard-storage
+          mountPath: /app/data
+        resources:
+          requests:
+            memory: 256Mi
+            cpu: 250m
+          limits:
+            memory: 512Mi
+            cpu: 500m
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 3000
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: dashboard-config
+        configMap:
+          name: dashboard-config
+      - name: dashboard-storage
+        persistentVolumeClaim:
+          claimName: dashboard-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sovereign-dashboard
+  namespace: monitoring
+spec:
+  selector:
+    app: sovereign-dashboard
+  ports:
+  - port: 80
+    targetPort: 3000
+    name: http
+  - port: 443
+    targetPort: 3000
+    name: https
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dashboard-pvc
+  namespace: monitoring
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 5Gi
+
+# Application Management UI
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-manager
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: app-manager
+  template:
+    metadata:
+      labels:
+        app: app-manager
+    spec:
+      containers:
+      - name: manager
+        image: app-manager:latest
+        ports:
+        - containerPort: 8080
+        env:
+        - name: KUBERNETES_API_URL
+          value: "https://kubernetes.default.svc.cluster.local:6443"
+        - name: STORAGE_CLASSES
+          value: "longhorn-fast,longhorn-ssd,ceph-block,ceph-file"
+        volumeMounts:
+        - name: app-manager-config
+          mountPath: /app/config
+        resources:
+          requests:
+            memory: 128Mi
+            cpu: 100m
+          limits:
+            memory: 256Mi
+            cpu: 200m
+      volumes:
+      - name: app-manager-config
+        configMap:
+          name: app-manager-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-manager
+  namespace: monitoring
+spec:
+  selector:
+    app: app-manager
+  ports:
+  - port: 8080
+    targetPort: 8080
+
+# User Management UI
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-manager
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: user-manager
+  template:
+    metadata:
+      labels:
+        app: user-manager
+    spec:
+      containers:
+      - name: manager
+        image: user-manager:latest
+        ports:
+        - containerPort: 8080
+        env:
+        - name: KUBERNETES_API_URL
+          value: "https://kubernetes.default.svc.cluster.local:6443"
+        - name: LDAP_ENABLED
+          value: "true"
+        - name: SSO_ENABLED
+          value: "true"
+        volumeMounts:
+        - name: user-manager-config
+          mountPath: /app/config
+        resources:
+          requests:
+            memory: 128Mi
+            cpu: 100m
+          limits:
+            memory: 256Mi
+            cpu: 200m
+      volumes:
+      - name: user-manager-config
+        configMap:
+          name: user-manager-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-manager
+  namespace: monitoring
+spec:
+  selector:
+    app: user-manager
+  ports:
+  - port: 8080
+    targetPort: 8080
+
+# Configuration Maps
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-config
+  namespace: monitoring
+data:
+  config.json: |
+    {
+      "dashboard": {
+        "title": "Sovereign Cloud Infrastructure",
+        "theme": "dark",
+        "refresh_interval": 30,
+        "modules": {
+          "overview": {
+            "enabled": true,
+            "position": "top"
+          },
+          "infrastructure": {
+            "enabled": true,
+            "position": "left"
+          },
+          "applications": {
+            "enabled": true,
+            "position": "center"
+          },
+          "storage": {
+            "enabled": true,
+            "position": "right"
+          },
+          "security": {
+            "enabled": true,
+            "position": "bottom"
+          },
+          "environmental": {
+            "enabled": true,
+            "position": "bottom"
+          },
+          "edge_computing": {
+            "enabled": true,
+            "position": "right"
+          },
+          "backup_recovery": {
+            "enabled": true,
+            "position": "bottom"
+          }
+        },
+        "widgets": {
+          "system_health": {
+            "type": "gauge",
+            "title": "System Health",
+            "position": "top-left"
+          },
+          "cpu_usage": {
+            "type": "line_chart",
+            "title": "CPU Usage",
+            "position": "top-center"
+          },
+          "memory_usage": {
+            "type": "line_chart",
+            "title": "Memory Usage",
+            "position": "top-right"
+          },
+          "storage_usage": {
+            "type": "bar_chart",
+            "title": "Storage Usage",
+            "position": "center-left"
+          },
+          "network_traffic": {
+            "type": "line_chart",
+            "title": "Network Traffic",
+            "position": "center-right"
+          },
+          "energy_consumption": {
+            "type": "gauge",
+            "title": "Energy Consumption",
+            "position": "bottom-left"
+          },
+          "carbon_footprint": {
+            "type": "metric",
+            "title": "Carbon Footprint",
+            "position": "bottom-center"
+          },
+          "active_applications": {
+            "type": "list",
+            "title": "Active Applications",
+            "position": "bottom-right"
+          }
+        }
+      }
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-manager-config
+  namespace: monitoring
+data:
+  config.yaml: |
+    app_manager:
+      templates:
+        - name: "web-application"
+          description: "Standard web application"
+          template: |
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: {{app_name}}
+            spec:
+              replicas: {{replicas}}
+              selector:
+                matchLabels:
+                  app: {{app_name}}
+              template:
+                metadata:
+                  labels:
+                    app: {{app_name}}
+                spec:
+                  containers:
+                  - name: {{app_name}}
+                    image: {{image}}
+                    ports:
+                    - containerPort: {{port}}
+                    resources:
+                      requests:
+                        memory: {{memory_request}}
+                        cpu: {{cpu_request}}
+                      limits:
+                        memory: {{memory_limit}}
+                        cpu: {{cpu_limit}}
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: {{app_name}}-service
+            spec:
+              selector:
+                app: {{app_name}}
+              ports:
+              - port: 80
+                targetPort: {{port}}
+              type: LoadBalancer
+        
+        - name: "database"
+          description: "Database application"
+          template: |
+            apiVersion: apps/v1
+            kind: StatefulSet
+            metadata:
+              name: {{app_name}}
+            spec:
+              serviceName: {{app_name}}
+              replicas: {{replicas}}
+              selector:
+                matchLabels:
+                  app: {{app_name}}
+              template:
+                metadata:
+                  labels:
+                    app: {{app_name}}
+                spec:
+                  containers:
+                  - name: {{app_name}}
+                    image: {{image}}
+                    ports:
+                    - containerPort: {{port}}
+                    volumeMounts:
+                    - name: {{app_name}}-storage
+                      mountPath: /data
+              volumeClaimTemplates:
+              - metadata:
+                  name: {{app_name}}-storage
+                spec:
+                  accessModes: ["ReadWriteOnce"]
+                  storageClassName: {{storage_class}}
+                  resources:
+                    requests:
+                      storage: {{storage_size}}
+        
+        - name: "api-service"
+          description: "API/REST service"
+          template: |
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: {{app_name}}
+            spec:
+              replicas: {{replicas}}
+              selector:
+                matchLabels:
+                  app: {{app_name}}
+              template:
+                metadata:
+                  labels:
+                    app: {{app_name}}
+                spec:
+                  containers:
+                  - name: {{app_name}}
+                    image: {{image}}
+                    ports:
+                    - containerPort: {{port}}
+                    env:
+                    {{#each environment_variables}}
+                    - name: {{name}}
+                      value: "{{value}}"
+                    {{/each}}
+                    resources:
+                      requests:
+                        memory: {{memory_request}}
+                        cpu: {{cpu_request}}
+                      limits:
+                        memory: {{memory_limit}}
+                        cpu: {{cpu_limit}}
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: {{app_name}}-service
+            spec:
+              selector:
+                app: {{app_name}}
+              ports:
+              - port: 80
+                targetPort: {{port}}
+              type: ClusterIP
+      
+      storage_classes:
+        - name: "longhorn-fast"
+          description: "Fast SSD storage"
+        - name: "longhorn-ssd"
+          description: "Standard SSD storage"
+        - name: "ceph-block"
+          description: "High-performance block storage"
+        - name: "ceph-file"
+          description: "Shared file storage"
+      
+      resource_presets:
+        - name: "small"
+          cpu_request: "100m"
+          cpu_limit: "200m"
+          memory_request: "128Mi"
+          memory_limit: "256Mi"
+        - name: "medium"
+          cpu_request: "250m"
+          cpu_limit: "500m"
+          memory_request: "512Mi"
+          memory_limit: "1Gi"
+        - name: "large"
+          cpu_request: "500m"
+          cpu_limit: "1000m"
+          memory_request: "1Gi"
+          memory_limit: "2Gi"
+        - name: "xlarge"
+          cpu_request: "1000m"
+          cpu_limit: "2000m"
+          memory_request: "2Gi"
+          memory_limit: "4Gi"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: user-manager-config
+  namespace: monitoring
+data:
+  config.yaml: |
+    user_management:
+      authentication:
+        - name: "local"
+          enabled: true
+          type: "username_password"
+        - name: "ldap"
+          enabled: true
+          type: "ldap"
+        - name: "sso"
+          enabled: true
+          type: "saml"
+      
+      roles:
+        - name: "admin"
+          description: "Full system administrator"
+          permissions:
+            - "system:admin"
+            - "applications:manage"
+            - "users:manage"
+            - "security:manage"
+            - "monitoring:view"
+            - "backup:manage"
+        
+        - name: "developer"
+          description: "Application developer"
+          permissions:
+            - "applications:deploy"
+            - "applications:manage"
+            - "monitoring:view"
+            - "storage:manage"
+        
+        - name: "operator"
+          description: "System operator"
+          permissions:
+            - "monitoring:view"
+            - "applications:view"
+            - "backup:view"
+            - "alerts:manage"
+        
+        - name: "user"
+          description: "End user"
+          permissions:
+            - "applications:use"
+            - "monitoring:view"
+            - "profile:manage"
+
+# Ingress Configuration
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sovereign-dashboard-ingress
+  namespace: monitoring
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  tls:
+  - hosts:
+    - dashboard.sovereign.local
+    secretName: dashboard-tls
+  rules:
+  - host: dashboard.sovereign.local
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: sovereign-dashboard
+            port:
+              number: 80
+      - path: /apps
+        pathType: Prefix
+        backend:
+          service:
+            name: app-manager
+            port:
+              number: 8080
+      - path: /users
+        pathType: Prefix
+        backend:
+          service:
+            name: user-manager
+            port:
+              number: 8080
+
+# Network Policies
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dashboard-network-policy
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app: sovereign-dashboard
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: monitoring
+    ports:
+    - protocol: TCP
+      port: 3000
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: monitoring
+    ports:
+    - protocol: TCP
+      port: 9090
+    - protocol: TCP
+      port: 3000
+  - to:
+    - namespaceSelector: {}
+    ports:
+    - protocol: TCP
+      port: 53
+    - protocol: UDP
+      port: 53 

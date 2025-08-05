@@ -1,0 +1,443 @@
+# Edge Computing Infrastructure
+# ===========================
+
+# Edge Sync Agent
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-sync-agent
+  namespace: edge-computing
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: edge-sync
+  template:
+    metadata:
+      labels:
+        app: edge-sync
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+    spec:
+      containers:
+      - name: sync-agent
+        image: edge-sync:latest
+        ports:
+        - containerPort: 8080
+        env:
+        - name: CENTRAL_ENDPOINT
+          value: "https://kubernetes.default.svc.cluster.local:6443"
+        - name: SYNC_INTERVAL
+          value: "300"
+        - name: OFFLINE_THRESHOLD
+          value: "3600"
+        - name: LOCAL_STORAGE_PATH
+          value: "/data"
+        - name: COMPRESSION_ENABLED
+          value: "true"
+        - name: ENCRYPTION_KEY_PATH
+          value: "/etc/edge-certs/key.pem"
+        volumeMounts:
+        - name: local-storage
+          mountPath: /data
+        - name: edge-certs
+          mountPath: /etc/edge-certs
+          readOnly: true
+        resources:
+          requests:
+            memory: 256Mi
+            cpu: 250m
+          limits:
+            memory: 512Mi
+            cpu: 500m
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: local-storage
+        hostPath:
+          path: /opt/edge-data
+          type: DirectoryOrCreate
+      - name: edge-certs
+        secret:
+          secretName: edge-certs
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-sync-agent
+  namespace: edge-computing
+spec:
+  selector:
+    app: edge-sync
+  ports:
+  - port: 8080
+    targetPort: 8080
+    name: http
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: edge-certs
+  namespace: edge-computing
+type: Opaque
+data:
+  key.pem: <base64-encoded-private-key>
+  cert.pem: <base64-encoded-certificate>
+
+# Edge Data Cache
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: edge-cache
+  namespace: edge-computing
+spec:
+  serviceName: edge-cache
+  replicas: 1
+  selector:
+    matchLabels:
+      app: edge-cache
+  template:
+    metadata:
+      labels:
+        app: edge-cache
+    spec:
+      containers:
+      - name: cache
+        image: redis:7-alpine
+        ports:
+        - containerPort: 6379
+        volumeMounts:
+        - name: cache-storage
+          mountPath: /data
+        resources:
+          requests:
+            memory: 128Mi
+            cpu: 100m
+          limits:
+            memory: 256Mi
+            cpu: 200m
+        livenessProbe:
+          tcpSocket:
+            port: 6379
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          tcpSocket:
+            port: 6379
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: cache-storage
+        persistentVolumeClaim:
+          claimName: edge-cache-pvc
+  volumeClaimTemplates:
+  - metadata:
+      name: cache-storage
+    spec:
+      accessModes: ["ReadWriteOnce"]
+      storageClassName: longhorn-fast
+      resources:
+        requests:
+          storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-cache
+  namespace: edge-computing
+spec:
+  selector:
+    app: edge-cache
+  ports:
+  - port: 6379
+    targetPort: 6379
+
+# Edge Processing Engine
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-processor
+  namespace: edge-computing
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: edge-processor
+  template:
+    metadata:
+      labels:
+        app: edge-processor
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+    spec:
+      containers:
+      - name: processor
+        image: edge-processor:latest
+        ports:
+        - containerPort: 8080
+        env:
+        - name: CACHE_ENDPOINT
+          value: "edge-cache.edge-computing.svc.cluster.local:6379"
+        - name: SYNC_AGENT_ENDPOINT
+          value: "edge-sync-agent.edge-computing.svc.cluster.local:8080"
+        - name: PROCESSING_MODE
+          value: "local"
+        - name: OFFLINE_MODE
+          value: "true"
+        volumeMounts:
+        - name: processing-storage
+          mountPath: /data
+        resources:
+          requests:
+            memory: 512Mi
+            cpu: 500m
+          limits:
+            memory: 1Gi
+            cpu: 1000m
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: processing-storage
+        persistentVolumeClaim:
+          claimName: edge-processor-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-processor
+  namespace: edge-computing
+spec:
+  selector:
+    app: edge-processor
+  ports:
+  - port: 8080
+    targetPort: 8080
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: edge-processor-pvc
+  namespace: edge-computing
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 20Gi
+
+# Edge Load Balancer
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-loadbalancer
+  namespace: edge-computing
+spec:
+  type: LoadBalancer
+  selector:
+    app: edge-processor
+  ports:
+  - port: 80
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  - port: 443
+    targetPort: 8080
+    protocol: TCP
+    name: https
+
+# Edge Monitoring
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-monitor
+  namespace: edge-computing
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: edge-monitor
+  template:
+    metadata:
+      labels:
+        app: edge-monitor
+    spec:
+      containers:
+      - name: monitor
+        image: edge-monitor:latest
+        ports:
+        - containerPort: 9090
+        env:
+        - name: PROMETHEUS_ENDPOINT
+          value: "prometheus.monitoring.svc.cluster.local:9090"
+        - name: EDGE_NODE_ID
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        volumeMounts:
+        - name: monitor-config
+          mountPath: /etc/monitor
+        resources:
+          requests:
+            memory: 128Mi
+            cpu: 100m
+          limits:
+            memory: 256Mi
+            cpu: 200m
+      volumes:
+      - name: monitor-config
+        configMap:
+          name: edge-monitor-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge-monitor-config
+  namespace: edge-computing
+data:
+  config.yaml: |
+    monitoring:
+      interval: 30s
+      metrics:
+        - cpu_usage
+        - memory_usage
+        - storage_usage
+        - network_traffic
+        - energy_consumption
+      alerts:
+        - name: high_cpu
+          condition: cpu_usage > 80
+          duration: 5m
+        - name: low_storage
+          condition: storage_usage > 90
+          duration: 1m
+        - name: offline_mode
+          condition: sync_status == "offline"
+          duration: 10m
+
+# Edge Data Backup
+apiVersion: apps/v1
+kind: CronJob
+metadata:
+  name: edge-backup
+  namespace: edge-computing
+spec:
+  schedule: "0 2 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: backup
+            image: edge-backup:latest
+            env:
+            - name: BACKUP_PATH
+              value: "/backup"
+            - name: RETENTION_DAYS
+              value: "30"
+            - name: COMPRESSION_ENABLED
+              value: "true"
+            - name: ENCRYPTION_ENABLED
+              value: "true"
+            volumeMounts:
+            - name: backup-storage
+              mountPath: /backup
+            - name: edge-data
+              mountPath: /data
+              readOnly: true
+            resources:
+              requests:
+                memory: 256Mi
+                cpu: 200m
+              limits:
+                memory: 512Mi
+                cpu: 500m
+          volumes:
+          - name: backup-storage
+            persistentVolumeClaim:
+              claimName: edge-backup-pvc
+          - name: edge-data
+            hostPath:
+              path: /opt/edge-data
+          restartPolicy: OnFailure
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: edge-backup-pvc
+  namespace: edge-computing
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 50Gi
+
+# Edge Network Policies
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: edge-network-policy
+  namespace: edge-computing
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: edge-computing
+    ports:
+    - protocol: TCP
+      port: 8080
+    - protocol: TCP
+      port: 6379
+    - protocol: TCP
+      port: 9090
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: monitoring
+    ports:
+    - protocol: TCP
+      port: 9090
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: storage
+    ports:
+    - protocol: TCP
+      port: 6800
+  - to:
+    - namespaceSelector: {}
+    ports:
+    - protocol: TCP
+      port: 53
+    - protocol: UDP
+      port: 53 

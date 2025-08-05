@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    name: monitoring
+    purpose: infrastructure-monitoring
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: storage
+  labels:
+    name: storage
+    purpose: distributed-storage
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: edge-computing
+  labels:
+    name: edge-computing
+    purpose: edge-processing
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: security
+  labels:
+    name: security
+    purpose: security-policies
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: backup
+  labels:
+    name: backup
+    purpose: backup-recovery
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: compliance
+  labels:
+    name: compliance
+    purpose: compliance-monitoring 
