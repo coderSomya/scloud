@@ -1,0 +1,299 @@
+# PXE Boot Server Configuration
+# =============================
+
+# PXE Boot Server Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pxe-system
+  labels:
+    app: pxe-boot
+---
+# PXE Boot Server Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: pxe-system
+  name: pxe-server
+  labels:
+    app: pxe-boot
+    component: server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pxe-boot
+      component: server
+  template:
+    metadata:
+      labels:
+        app: pxe-boot
+        component: server
+    spec:
+      serviceAccountName: pxe-server
+      containers:
+      - name: pxe-server
+        image: pxe-server:latest
+        ports:
+        - containerPort: 67
+          name: dhcp
+          protocol: UDP
+        - containerPort: 69
+          name: tftp
+          protocol: UDP
+        - containerPort: 80
+          name: http
+          protocol: TCP
+        - containerPort: 8080
+          name: api
+          protocol: TCP
+        env:
+        - name: DHCP_SUBNET
+          value: "192.168.1.0"
+        - name: DHCP_NETMASK
+          value: "255.255.255.0"
+        - name: DHCP_RANGE_START
+          value: "192.168.1.100"
+        - name: DHCP_RANGE_END
+          value: "192.168.1.200"
+        - name: PXE_SERVER_IP
+          value: "192.168.1.10"
+        - name: TFTP_ROOT
+          value: "/tftpboot"
+        - name: HTTP_ROOT
+          value: "/http"
+        volumeMounts:
+        - name: pxe-config
+          mountPath: /etc/pxe
+        - name: tftp-storage
+          mountPath: /tftpboot
+        - name: http-storage
+          mountPath: /http
+        - name: os-images
+          mountPath: /images
+        resources:
+          requests:
+            memory: 512Mi
+            cpu: 500m
+          limits:
+            memory: 1Gi
+            cpu: 1000m
+        securityContext:
+          capabilities:
+            add:
+            - NET_ADMIN
+            - NET_BROADCAST
+            - NET_RAW
+      volumes:
+      - name: pxe-config
+        configMap:
+          name: pxe-config
+      - name: tftp-storage
+        persistentVolumeClaim:
+          claimName: tftp-storage-pvc
+      - name: http-storage
+        persistentVolumeClaim:
+          claimName: http-storage-pvc
+      - name: os-images
+        persistentVolumeClaim:
+          claimName: os-images-pvc
+---
+# PXE Configuration ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  namespace: pxe-system
+  name: pxe-config
+data:
+  dhcpd.conf: |
+    # DHCP Server Configuration
+    default-lease-time 600;
+    max-lease-time 7200;
+    
+    subnet 192.168.1.0 netmask 255.255.255.0 {
+      range 192.168.1.100 192.168.1.200;
+      option routers 192.168.1.1;
+      option domain-name-servers 8.8.8.8, 8.8.4.4;
+      option domain-name "local.domain";
+      
+      # PXE Boot Configuration
+      next-server 192.168.1.10;
+      filename "pxelinux.0";
+      
+      # Host-specific configurations
+      host server01 {
+        hardware ethernet 00:11:22:33:44:55;
+        fixed-address 192.168.1.101;
+        filename "pxelinux.0";
+      }
+      
+      host server02 {
+        hardware ethernet 00:11:22:33:44:66;
+        fixed-address 192.168.1.102;
+        filename "pxelinux.0";
+      }
+    }
+    
+    # Additional subnets for different environments
+    subnet 192.168.2.0 netmask 255.255.255.0 {
+      range 192.168.2.100 192.168.2.200;
+      option routers 192.168.2.1;
+      next-server 192.168.2.10;
+      filename "pxelinux.0";
+    }
+    
+    subnet 192.168.3.0 netmask 255.255.255.0 {
+      range 192.168.3.100 192.168.3.200;
+      option routers 192.168.3.1;
+      next-server 192.168.3.10;
+      filename "pxelinux.0";
+    }
+  
+  pxelinux.cfg: |
+    # PXE Boot Menu Configuration
+    DEFAULT menu.c32
+    PROMPT 0
+    TIMEOUT 300
+    ONTIMEOUT local
+    
+    MENU TITLE PXE Boot Menu
+    MENU BACKGROUND splash.png
+    
+    LABEL local
+      MENU LABEL Boot from local disk
+      LOCALBOOT 0
+    
+    LABEL ubuntu-22.04
+      MENU LABEL Ubuntu 22.04 LTS
+      KERNEL ubuntu-22.04/vmlinuz
+      APPEND initrd=ubuntu-22.04/initrd.gz root=/dev/ram0 ramdisk_size=1500000 ip=dhcp url=http://192.168.1.10/ubuntu-22.04/ubuntu-22.04.iso
+    
+    LABEL centos-8
+      MENU LABEL CentOS 8 Stream
+      KERNEL centos-8/vmlinuz
+      APPEND initrd=centos-8/initrd.img inst.repo=http://192.168.1.10/centos-8/ ip=dhcp
+    
+    LABEL debian-11
+      MENU LABEL Debian 11 Bullseye
+      KERNEL debian-11/vmlinuz
+      APPEND initrd=debian-11/initrd.gz root=/dev/ram0 ramdisk_size=1500000 ip=dhcp url=http://192.168.1.10/debian-11/debian-11.iso
+    
+    LABEL windows-server-2022
+      MENU LABEL Windows Server 2022
+      KERNEL memdisk
+      APPEND iso raw http://192.168.1.10/windows-server-2022/windows-server-2022.iso
+    
+    LABEL rescue
+      MENU LABEL Rescue Mode
+      KERNEL rescue/vmlinuz
+      APPEND initrd=rescue/initrd.gz root=/dev/ram0 ramdisk_size=1500000 ip=dhcp rescue
+    
+    LABEL memtest
+      MENU LABEL Memory Test
+      KERNEL memtest86+/memtest.bin
+---
+# PXE Server Service
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: pxe-system
+  name: pxe-server
+  labels:
+    app: pxe-boot
+    component: server
+spec:
+  selector:
+    app: pxe-boot
+    component: server
+  ports:
+  - name: dhcp
+    port: 67
+    targetPort: 67
+    protocol: UDP
+  - name: tftp
+    port: 69
+    targetPort: 69
+    protocol: UDP
+  - name: http
+    port: 80
+    targetPort: 80
+    protocol: TCP
+  - name: api
+    port: 8080
+    targetPort: 8080
+    protocol: TCP
+  type: LoadBalancer
+---
+# Persistent Volume Claims
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  namespace: pxe-system
+  name: tftp-storage-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  namespace: pxe-system
+  name: http-storage-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  namespace: pxe-system
+  name: os-images-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 100Gi
+---
+# Service Account
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: pxe-system
+  name: pxe-server
+---
+# Cluster Role
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: pxe-server
+rules:
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch"]
+---
+# Cluster Role Binding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: pxe-server
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: pxe-server
+subjects:
+- kind: ServiceAccount
+  name: pxe-server
+  namespace: pxe-system

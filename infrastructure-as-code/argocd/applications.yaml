@@ -1,0 +1,357 @@
+# ArgoCD Applications Configuration
+# ================================
+
+# ArgoCD Application for Core Infrastructure
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: core-infrastructure
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app: core-infrastructure
+    environment: production
+    managed-by: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/sovereign-cloud-infra.git
+    targetRevision: main
+    path: manifests
+    directory:
+      recurse: true
+      include: "*.yaml"
+      exclude: "backup-recovery.yaml"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+---
+# ArgoCD Application for Monitoring Stack
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring-stack
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app: monitoring-stack
+    environment: production
+    managed-by: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/sovereign-cloud-infra.git
+    targetRevision: main
+    path: manifests/monitoring.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+---
+# ArgoCD Application for Security Stack
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: security-stack
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app: security-stack
+    environment: production
+    managed-by: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/sovereign-cloud-infra.git
+    targetRevision: main
+    path: security-compliance
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: security
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+---
+# ArgoCD Application for Networking Infrastructure
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: networking-infrastructure
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app: networking-infrastructure
+    environment: production
+    managed-by: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/sovereign-cloud-infra.git
+    targetRevision: main
+    path: networking-loadbalancing
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: networking
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+---
+# ArgoCD Application for Web Dashboard
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: web-dashboard
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app: web-dashboard
+    environment: production
+    managed-by: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/sovereign-cloud-infra.git
+    targetRevision: main
+    path: manifests/web-ui.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: web-dashboard
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+---
+# ArgoCD Application for Storage Infrastructure
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storage-infrastructure
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app: storage-infrastructure
+    environment: production
+    managed-by: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/sovereign-cloud-infra.git
+    targetRevision: main
+    path: manifests/storage-classes.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: storage
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+---
+# ArgoCD Application for Edge Computing
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: edge-computing
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app: edge-computing
+    environment: production
+    managed-by: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/sovereign-cloud-infra.git
+    targetRevision: main
+    path: manifests/edge-computing.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: edge-computing
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+---
+# ArgoCD Application for Environmental Monitoring
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: environmental-monitoring
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app: environmental-monitoring
+    environment: production
+    managed-by: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/sovereign-cloud-infra.git
+    targetRevision: main
+    path: manifests/environmental.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: environmental
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+---
+# ArgoCD Application for Backup and Recovery
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: backup-recovery
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app: backup-recovery
+    environment: production
+    managed-by: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/sovereign-cloud-infra.git
+    targetRevision: main
+    path: manifests/backup-recovery.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: backup
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+---
+# ArgoCD Application for Application Templates
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: application-templates
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app: application-templates
+    environment: production
+    managed-by: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/sovereign-cloud-infra.git
+    targetRevision: main
+    path: templates
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: templates
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m

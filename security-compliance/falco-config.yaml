@@ -1,0 +1,341 @@
+# Falco Runtime Security Configuration
+# ===================================
+
+# Falco Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: falco-system
+  labels:
+    app: falco
+---
+# Falco ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  namespace: falco-system
+  name: falco-config
+data:
+  falco.yaml: |
+    # Falco Configuration
+    rules_file:
+      - /etc/falco/falco_rules.yaml
+      - /etc/falco/rules.d/
+    
+    # Engine Configuration
+    engine_mode: "k8s-audit"
+    webserver:
+      enabled: true
+      listen_port: 9376
+      ssl_enabled: false
+    
+    # Output Configuration
+    outputs:
+      - program: "curl -d @- -X POST http://alert-manager:9093/api/v1/alerts"
+        format: "json"
+      - program: "logger -t falco"
+        format: "syslog"
+    
+    # Logging Configuration
+    log_level: "info"
+    log_stderr: true
+    log_syslog: false
+    
+    # Performance Configuration
+    syscall_event_drops:
+      rate: 0.33
+      max_burst: 100
+    
+    # Kubernetes Audit Configuration
+    k8s_audit_endpoint: "http://kube-apiserver:8080"
+    k8s_audit_include_metadata: true
+    
+    # Custom Rules
+    custom_rules:
+      - rule: "Suspicious Container Creation"
+        desc: "Detect suspicious container creation patterns"
+        condition: >
+          spawned_process and container and
+          (proc.name=sh or proc.name=bash or proc.name=zsh) and
+          proc.args contains "-c" and
+          proc.args contains "curl" and
+          proc.args contains "http"
+        output: >
+          Suspicious container command execution
+          (user=%user.name container=%container.name
+           command=%proc.cmdline)
+        priority: "WARNING"
+        
+      - rule: "Privileged Container Started"
+        desc: "Detect privileged container startup"
+        condition: >
+          container_started and container and
+          container.privileged=true
+        output: >
+          Privileged container started
+          (user=%user.name container=%container.name
+           image=%container.image.repository)
+        priority: "WARNING"
+        
+      - rule: "Sensitive Mount Detected"
+        desc: "Detect sensitive host path mounts"
+        condition: >
+          container_started and container and
+          (container.mount.source contains "/etc" or
+           container.mount.source contains "/var/run" or
+           container.mount.source contains "/proc")
+        output: >
+          Sensitive host path mounted
+          (user=%user.name container=%container.name
+           mount=%container.mount.source)
+        priority: "WARNING"
+        
+      - rule: "Network Policy Violation"
+        desc: "Detect network policy violations"
+        condition: >
+          container and evt.type=connect and
+          proc.name=curl and
+          fd.name contains "10.0.0.0/8"
+        output: >
+          Network policy violation detected
+          (user=%user.name container=%container.name
+           connection=%fd.name)
+        priority: "CRITICAL"
+        
+      - rule: "Data Exfiltration Attempt"
+        desc: "Detect potential data exfiltration"
+        condition: >
+          spawned_process and container and
+          proc.name=scp or proc.name=rsync or proc.name=wget
+        output: >
+          Potential data exfiltration
+          (user=%user.name container=%container.name
+           command=%proc.cmdline)
+        priority: "CRITICAL"
+        
+      - rule: "Crypto Mining Detected"
+        desc: "Detect cryptocurrency mining activities"
+        condition: >
+          spawned_process and container and
+          (proc.name contains "miner" or
+           proc.args contains "miner" or
+           proc.args contains "xmr" or
+           proc.args contains "ethash")
+        output: >
+          Crypto mining activity detected
+          (user=%user.name container=%container.name
+           command=%proc.cmdline)
+        priority: "CRITICAL"
+---
+# Falco DaemonSet
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  namespace: falco-system
+  name: falco
+  labels:
+    app: falco
+spec:
+  selector:
+    matchLabels:
+      app: falco
+  template:
+    metadata:
+      labels:
+        app: falco
+    spec:
+      serviceAccountName: falco
+      containers:
+      - name: falco
+        image: falcosecurity/falco:latest
+        securityContext:
+          privileged: true
+          allowPrivilegeEscalation: true
+          capabilities:
+            add:
+            - SYS_ADMIN
+            - SYS_PTRACE
+            - NET_ADMIN
+        volumeMounts:
+        - name: falco-config
+          mountPath: /etc/falco
+        - name: falco-rules
+          mountPath: /etc/falco/rules.d
+        - name: proc
+          mountPath: /host/proc
+          readOnly: true
+        - name: sys
+          mountPath: /host/sys
+          readOnly: true
+        - name: os-release
+          mountPath: /host/etc/os-release
+          readOnly: true
+        - name: host-root
+          mountPath: /host/root
+          readOnly: true
+        - name: var-run
+          mountPath: /host/var/run
+          readOnly: true
+        - name: var-log
+          mountPath: /host/var/log
+          readOnly: true
+        - name: dev
+          mountPath: /host/dev
+          readOnly: true
+        resources:
+          requests:
+            memory: 256Mi
+            cpu: 100m
+          limits:
+            memory: 512Mi
+            cpu: 500m
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 9376
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 9376
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: falco-config
+        configMap:
+          name: falco-config
+      - name: falco-rules
+        configMap:
+          name: falco-rules
+      - name: proc
+        hostPath:
+          path: /proc
+      - name: sys
+        hostPath:
+          path: /sys
+      - name: os-release
+        hostPath:
+          path: /etc/os-release
+      - name: host-root
+        hostPath:
+          path: /root
+      - name: var-run
+        hostPath:
+          path: /var/run
+      - name: var-log
+        hostPath:
+          path: /var/log
+      - name: dev
+        hostPath:
+          path: /dev
+---
+# Falco Rules ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  namespace: falco-system
+  name: falco-rules
+data:
+  custom-rules.yaml: |
+    # Custom Security Rules
+    
+    - rule: "Kubernetes Pod Security Policy Violation"
+      desc: "Detect violations of pod security policies"
+      condition: >
+        k8s_audit and
+        (ka.target.resource=pod or ka.target.resource=pods) and
+        (ka.verb=create or ka.verb=update) and
+        ka.target.resource.spec.securityContext.runAsUser=0
+      output: >
+        Pod security policy violation
+        (user=%ka.user.name namespace=%ka.target.namespace
+         pod=%ka.target.name action=%ka.verb)
+      priority: "WARNING"
+      
+    - rule: "Privileged Escalation Attempt"
+      desc: "Detect privilege escalation attempts"
+      condition: >
+        spawned_process and container and
+        proc.name=su or proc.name=sudo
+      output: >
+        Privilege escalation attempt
+        (user=%user.name container=%container.name
+         command=%proc.cmdline)
+      priority: "WARNING"
+      
+    - rule: "Suspicious File Access"
+      desc: "Detect suspicious file access patterns"
+      condition: >
+        evt.type=open and container and
+        (proc.name=cat or proc.name=less or proc.name=more) and
+        (fd.name contains "/etc/passwd" or
+         fd.name contains "/etc/shadow" or
+         fd.name contains "/root/.ssh")
+      output: >
+        Suspicious file access
+        (user=%user.name container=%container.name
+         file=%fd.name)
+      priority: "WARNING"
+      
+    - rule: "Container Escape Attempt"
+      desc: "Detect container escape attempts"
+      condition: >
+        spawned_process and container and
+        proc.name=nsenter or proc.name=unshare
+      output: >
+        Container escape attempt
+        (user=%user.name container=%container.name
+         command=%proc.cmdline)
+      priority: "CRITICAL"
+---
+# Falco Service
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: falco-system
+  name: falco
+  labels:
+    app: falco
+spec:
+  selector:
+    app: falco
+  ports:
+  - port: 9376
+    targetPort: 9376
+    name: http
+  type: ClusterIP
+---
+# Service Account
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: falco-system
+  name: falco
+---
+# Cluster Role
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: falco
+rules:
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints", "nodes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "daemonsets", "statefulsets"]
+  verbs: ["get", "list", "watch"]
+---
+# Cluster Role Binding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: falco
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: falco
+subjects:
+- kind: ServiceAccount
+  name: falco
+  namespace: falco-system

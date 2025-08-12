@@ -1,0 +1,142 @@
+# Storage Application - MinIO S3-compatible Storage
+# ================================================
+
+# MinIO Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storage-app
+  namespace: storage-app
+  labels:
+    app: storage-app
+    component: storage
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: storage-app
+  template:
+    metadata:
+      labels:
+        app: storage-app
+    spec:
+      containers:
+      - name: minio
+        image: minio/minio:latest
+        ports:
+        - containerPort: 9000
+          name: api
+        - containerPort: 9001
+          name: console
+        command:
+        - /usr/bin/docker-entrypoint.sh
+        args:
+        - server
+        - /data
+        - --console-address
+        - ":9001"
+        env:
+        - name: MINIO_ROOT_USER
+          value: "admin"
+        - name: MINIO_ROOT_PASSWORD
+          value: "password123"
+        - name: MINIO_BROWSER_REDIRECT_URL
+          value: "http://localhost:9001"
+        volumeMounts:
+        - name: storage-data
+          mountPath: /data
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /minio/health/live
+            port: 9000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /minio/health/ready
+            port: 9000
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: storage-data
+        persistentVolumeClaim:
+          claimName: storage-pvc
+
+---
+# Persistent Volume Claim
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: storage-pvc
+  namespace: storage-app
+  labels:
+    app: storage-app
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-fast
+  resources:
+    requests:
+      storage: 10Gi
+
+---
+# Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: storage-service
+  namespace: storage-app
+  labels:
+    app: storage-app
+spec:
+  selector:
+    app: storage-app
+  ports:
+  - port: 9000
+    targetPort: 9000
+    name: api
+  - port: 9001
+    targetPort: 9001
+    name: console
+  type: LoadBalancer
+
+---
+# ConfigMap for storage configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: storage-config
+  namespace: storage-app
+  labels:
+    app: storage-app
+data:
+  config.yaml: |
+    # MinIO Configuration
+    api:
+      port: 9000
+      host: "0.0.0.0"
+    
+    console:
+      port: 9001
+      host: "0.0.0.0"
+    
+    storage:
+      buckets:
+        - name: "documents"
+          policy: "public"
+        - name: "images"
+          policy: "public"
+        - name: "private"
+          policy: "private"
+    
+    security:
+      root_user: "admin"
+      root_password: "password123"
+      jwt_expiry: "24h" 
